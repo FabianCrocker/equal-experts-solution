@@ -47,28 +47,33 @@ def ingest(file_path: str) -> None:
         [file_path],
     )
 
-    # Delete any existing records with IDs that appear in this batch
-    # This ensures the upsert behavior handles updates correctly
-    conn.execute(
-        """
-        DELETE FROM blog_analysis.votes
-        WHERE id IN (SELECT CAST(Id AS INTEGER) FROM temp_votes)
-        """
-    )
+    # Check if temp table has any records
+    count_result = conn.execute("SELECT COUNT(*) FROM temp_votes").fetchall()
+    record_count = count_result[0][0]
 
-    # Insert all records from the file
-    # Cast string fields to appropriate types for the target table
-    conn.execute(
-        """
-        INSERT INTO blog_analysis.votes (id, post_id, vote_type_id, creation_date)
-        SELECT
-            CAST(Id AS INTEGER),
-            CAST(PostId AS INTEGER),
-            CAST(VoteTypeId AS INTEGER),
-            CAST(CreationDate AS TIMESTAMP)
-        FROM temp_votes
-        """
-    )
+    if record_count > 0:
+        # Delete any existing records with IDs that appear in this batch
+        # This ensures the upsert behavior handles updates correctly
+        conn.execute(
+            """
+            DELETE FROM blog_analysis.votes
+            WHERE id IN (SELECT CAST(Id AS INTEGER) FROM temp_votes)
+            """
+        )
+
+        # Insert all records from the file
+        # Cast string fields to appropriate types for the target table
+        conn.execute(
+            """
+            INSERT INTO blog_analysis.votes (id, post_id, vote_type_id, creation_date)
+            SELECT
+                CAST(Id AS INTEGER),
+                CAST(PostId AS INTEGER),
+                CAST(VoteTypeId AS INTEGER),
+                CAST(CreationDate AS TIMESTAMP)
+            FROM temp_votes
+            """
+        )
 
     conn.commit()
     conn.close()
