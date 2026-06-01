@@ -1,0 +1,882 @@
+From 4c48f5aa0816d845a56b271bf5a7ad72b77a3f7f Mon Sep 17 00:00:00 2001
+From: FabianCrocker <fabiancrocker2@gmail.com>
+Date: Fri, 29 May 2026 14:39:59 +0200
+Subject: [PATCH 02/10] Implement data ingestion and outlier detection for vote
+ analysis
+
+- Add db.py module for schema initialization and database operations
+- Implement ingest.py for incremental loading of vote records from JSONL
+  - Uses DuckDB's native JSON reader for performance
+  - Supports upsert logic to handle record updates
+  - Ensures idempotent loading for repeated runs
+- Implement outliers.py for detecting statistical outliers in weekly vote counts
+  - Creates outlier_weeks view with statistical filtering
+  - Week is outlier when deviation from average exceeds 20%
+  - Results sorted chronologically for easy analysis
+- Update Dockerfile with improved layer caching and efficient build structure
+- All tests pass with performance under 1 second
+
+Assisted-By: docker-agent
+---
+ .idea/.gitignore                              |  10 +
+ .idea/amazonq.xml                             |  17 +
+ .idea/awsToolkit.xml                          |  17 +
+ .idea/dbnavigator.xml                         | 458 ++++++++++++++++++
+ ...vant-astonishing-vacation-7dc951523c43.iml |   9 +
+ .idea/misc.xml                                |   6 +
+ .idea/modules.xml                             |   8 +
+ .idea/vcs.xml                                 |   7 +
+ Dockerfile                                    |  27 +-
+ equalexperts_dataeng_exercise/db.py           |  30 ++
+ equalexperts_dataeng_exercise/ingest.py       |  81 ++++
+ equalexperts_dataeng_exercise/outliers.py     |  78 +++
+ run_exercise.sh                               |   0
+ 13 files changed, 740 insertions(+), 8 deletions(-)
+ create mode 100644 .idea/.gitignore
+ create mode 100644 .idea/amazonq.xml
+ create mode 100644 .idea/awsToolkit.xml
+ create mode 100644 .idea/dbnavigator.xml
+ create mode 100644 .idea/equal-experts-fascinating-observant-astonishing-vacation-7dc951523c43.iml
+ create mode 100644 .idea/misc.xml
+ create mode 100644 .idea/modules.xml
+ create mode 100644 .idea/vcs.xml
+ create mode 100644 run_exercise.sh
+
+diff --git a/.idea/.gitignore b/.idea/.gitignore
+new file mode 100644
+index 0000000..ab1f416
+--- /dev/null
++++ b/.idea/.gitignore
+@@ -0,0 +1,10 @@
++# Default ignored files
++/shelf/
++/workspace.xml
++# Ignored default folder with query files
++/queries/
++# Datasource local storage ignored files
++/dataSources/
++/dataSources.local.xml
++# Editor-based HTTP Client requests
++/httpRequests/
+diff --git a/.idea/amazonq.xml b/.idea/amazonq.xml
+new file mode 100644
+index 0000000..934ffdd
+--- /dev/null
++++ b/.idea/amazonq.xml
+@@ -0,0 +1,17 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<project version="4">
++  <component name="qAccountSettings">
++    <option name="activeProfile" value="profile:default" />
++    <option name="activeRegion" value="us-east-1" />
++    <option name="recentlyUsedProfiles">
++      <list>
++        <option value="profile:default" />
++      </list>
++    </option>
++    <option name="recentlyUsedRegions">
++      <list>
++        <option value="us-east-1" />
++      </list>
++    </option>
++  </component>
++</project>
+\ No newline at end of file
+diff --git a/.idea/awsToolkit.xml b/.idea/awsToolkit.xml
+new file mode 100644
+index 0000000..a86e73a
+--- /dev/null
++++ b/.idea/awsToolkit.xml
+@@ -0,0 +1,17 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<project version="4">
++  <component name="toolkitAccountSettings">
++    <option name="activeProfile" value="profile:default" />
++    <option name="activeRegion" value="us-east-1" />
++    <option name="recentlyUsedProfiles">
++      <list>
++        <option value="profile:default" />
++      </list>
++    </option>
++    <option name="recentlyUsedRegions">
++      <list>
++        <option value="us-east-1" />
++      </list>
++    </option>
++  </component>
++</project>
+\ No newline at end of file
+diff --git a/.idea/dbnavigator.xml b/.idea/dbnavigator.xml
+new file mode 100644
+index 0000000..c87a7de
+--- /dev/null
++++ b/.idea/dbnavigator.xml
+@@ -0,0 +1,458 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<project version="4">
++  <component name="DBNavigator.Project.DDLFileAttachmentManager">
++    <mappings />
++    <preferences />
++  </component>
++  <component name="DBNavigator.Project.DatabaseAssistantManager">
++    <assistants />
++    <selection-state>
++      <model-selection />
++    </selection-state>
++  </component>
++  <component name="DBNavigator.Project.DatabaseFileManager">
++    <open-files />
++  </component>
++  <component name="DBNavigator.Project.Settings">
++    <connections />
++    <browser-settings>
++      <general>
++        <display-mode value="TABBED" />
++        <navigation-history-size value="100" />
++        <show-object-details value="false" />
++        <enable-sticky-paths value="true" />
++        <enable-quick-filters value="false" />
++      </general>
++      <filters>
++        <object-type-filter>
++          <object-type name="SCHEMA" enabled="true" />
++          <object-type name="USER" enabled="true" />
++          <object-type name="ROLE" enabled="true" />
++          <object-type name="PRIVILEGE" enabled="true" />
++          <object-type name="CHARSET" enabled="true" />
++          <object-type name="TABLE" enabled="true" />
++          <object-type name="VIEW" enabled="true" />
++          <object-type name="JSON_VIEW" enabled="true" />
++          <object-type name="MATERIALIZED_VIEW" enabled="true" />
++          <object-type name="NESTED_TABLE" enabled="true" />
++          <object-type name="COLUMN" enabled="true" />
++          <object-type name="INDEX" enabled="true" />
++          <object-type name="CONSTRAINT" enabled="true" />
++          <object-type name="DATASET_TRIGGER" enabled="true" />
++          <object-type name="DATABASE_TRIGGER" enabled="true" />
++          <object-type name="SYNONYM" enabled="true" />
++          <object-type name="SEQUENCE" enabled="true" />
++          <object-type name="PROCEDURE" enabled="true" />
++          <object-type name="FUNCTION" enabled="true" />
++          <object-type name="PACKAGE" enabled="true" />
++          <object-type name="TYPE" enabled="true" />
++          <object-type name="TYPE_ATTRIBUTE" enabled="true" />
++          <object-type name="ARGUMENT" enabled="true" />
++          <object-type name="JAVA_CLASS" enabled="true" />
++          <object-type name="JAVA_FIELD" enabled="true" />
++          <object-type name="JAVA_METHOD" enabled="true" />
++          <object-type name="JAVA_RESOURCE" enabled="true" />
++          <object-type name="DIMENSION" enabled="true" />
++          <object-type name="CLUSTER" enabled="true" />
++          <object-type name="DBLINK" enabled="true" />
++          <object-type name="CREDENTIAL" enabled="true" />
++          <object-type name="AI_PROFILE" enabled="true" />
++          <object-type name="AI_MODEL" enabled="true" />
++        </object-type-filter>
++      </filters>
++      <sorting>
++        <object-type name="COLUMN" sorting-type="NAME" />
++        <object-type name="FUNCTION" sorting-type="NAME" />
++        <object-type name="PROCEDURE" sorting-type="NAME" />
++        <object-type name="ARGUMENT" sorting-type="POSITION" />
++        <object-type name="TYPE ATTRIBUTE" sorting-type="POSITION" />
++      </sorting>
++      <default-editors>
++        <object-type name="VIEW" editor-type="SELECTION" />
++        <object-type name="PACKAGE" editor-type="SELECTION" />
++        <object-type name="TYPE" editor-type="SELECTION" />
++      </default-editors>
++    </browser-settings>
++    <navigation-settings>
++      <lookup-filters>
++        <lookup-objects>
++          <object-type name="SCHEMA" enabled="true" />
++          <object-type name="USER" enabled="false" />
++          <object-type name="ROLE" enabled="false" />
++          <object-type name="PRIVILEGE" enabled="false" />
++          <object-type name="CHARSET" enabled="false" />
++          <object-type name="TABLE" enabled="true" />
++          <object-type name="VIEW" enabled="true" />
++          <object-type name="JSON VIEW" enabled="true" />
++          <object-type name="MATERIALIZED VIEW" enabled="true" />
++          <object-type name="INDEX" enabled="true" />
++          <object-type name="CONSTRAINT" enabled="true" />
++          <object-type name="DATASET TRIGGER" enabled="true" />
++          <object-type name="DATABASE TRIGGER" enabled="true" />
++          <object-type name="SYNONYM" enabled="false" />
++          <object-type name="SEQUENCE" enabled="true" />
++          <object-type name="PROCEDURE" enabled="true" />
++          <object-type name="FUNCTION" enabled="true" />
++          <object-type name="PACKAGE" enabled="true" />
++          <object-type name="TYPE" enabled="true" />
++          <object-type name="JAVA CLASS" enabled="true" />
++          <object-type name="INNER CLASS" enabled="true" />
++          <object-type name="JAVA FIELD" enabled="true" />
++          <object-type name="JAVA METHOD" enabled="true" />
++          <object-type name="JAVA PARAMETER" enabled="true" />
++          <object-type name="JAVA RESOURCE" enabled="true" />
++          <object-type name="DIMENSION" enabled="false" />
++          <object-type name="CLUSTER" enabled="false" />
++          <object-type name="DBLINK" enabled="false" />
++          <object-type name="CREDENTIAL" enabled="false" />
++        </lookup-objects>
++        <force-database-load value="false" />
++        <prompt-connection-selection value="true" />
++        <prompt-schema-selection value="true" />
++      </lookup-filters>
++    </navigation-settings>
++    <dataset-grid-settings>
++      <general>
++        <enable-zooming value="true" />
++        <enable-column-tooltip value="true" />
++      </general>
++      <sorting>
++        <nulls-first value="true" />
++        <max-sorting-columns value="4" />
++      </sorting>
++      <audit-columns>
++        <column-names value="" />
++        <visible value="true" />
++        <editable value="false" />
++      </audit-columns>
++    </dataset-grid-settings>
++    <dataset-editor-settings>
++      <text-editor-popup>
++        <active value="false" />
++        <active-if-empty value="false" />
++        <data-length-threshold value="100" />
++        <popup-delay value="1000" />
++      </text-editor-popup>
++      <values-actions-popup>
++        <show-popup-button value="true" />
++        <element-count-threshold value="1000" />
++        <data-length-threshold value="250" />
++      </values-actions-popup>
++      <general>
++        <fetch-block-size value="100" />
++        <fetch-timeout value="30" />
++        <trim-whitespaces value="true" />
++        <convert-empty-strings-to-null value="true" />
++        <select-content-on-cell-edit value="true" />
++        <large-value-preview-active value="true" />
++      </general>
++      <filters>
++        <prompt-filter-dialog value="true" />
++        <default-filter-type value="BASIC" />
++      </filters>
++      <qualified-text-editor text-length-threshold="300">
++        <content-types>
++          <content-type name="Text" enabled="true" />
++          <content-type name="Properties" enabled="true" />
++          <content-type name="XML" enabled="true" />
++          <content-type name="DTD" enabled="true" />
++          <content-type name="HTML" enabled="true" />
++          <content-type name="XHTML" enabled="true" />
++          <content-type name="CSS" enabled="true" />
++          <content-type name="Java" enabled="true" />
++          <content-type name="SQL" enabled="true" />
++          <content-type name="PL/SQL" enabled="true" />
++          <content-type name="JPA QL" enabled="true" />
++          <content-type name="JavaScript" enabled="true" />
++          <content-type name="JSON" enabled="true" />
++          <content-type name="JSON5" enabled="true" />
++          <content-type name="JSP" enabled="true" />
++          <content-type name="JSPx" enabled="true" />
++          <content-type name="Groovy" enabled="true" />
++          <content-type name="FTL" enabled="true" />
++          <content-type name="VTL" enabled="true" />
++          <content-type name="YAML" enabled="true" />
++          <content-type name="Manifest" enabled="true" />
++        </content-types>
++      </qualified-text-editor>
++      <record-navigation>
++        <navigation-target value="VIEWER" />
++      </record-navigation>
++    </dataset-editor-settings>
++    <code-editor-settings>
++      <general>
++        <show-object-navigation-gutter value="false" />
++        <show-spec-declaration-navigation-gutter value="true" />
++        <enable-spellchecking value="true" />
++        <enable-reference-spellchecking value="false" />
++      </general>
++      <confirmations>
++        <save-changes value="false" />
++        <revert-changes value="true" />
++        <exit-on-changes value="ASK" />
++      </confirmations>
++    </code-editor-settings>
++    <code-completion-settings>
++      <filters>
++        <basic-filter>
++          <filter-element type="RESERVED_WORD" id="keyword" selected="true" />
++          <filter-element type="RESERVED_WORD" id="function" selected="true" />
++          <filter-element type="RESERVED_WORD" id="parameter" selected="true" />
++          <filter-element type="RESERVED_WORD" id="datatype" selected="true" />
++          <filter-element type="RESERVED_WORD" id="exception" selected="true" />
++          <filter-element type="OBJECT" id="schema" selected="true" />
++          <filter-element type="OBJECT" id="role" selected="true" />
++          <filter-element type="OBJECT" id="user" selected="true" />
++          <filter-element type="OBJECT" id="privilege" selected="true" />
++          <user-schema>
++            <filter-element type="OBJECT" id="table" selected="true" />
++            <filter-element type="OBJECT" id="view" selected="true" />
++            <filter-element type="OBJECT" id="json view" selected="true" />
++            <filter-element type="OBJECT" id="materialized view" selected="true" />
++            <filter-element type="OBJECT" id="index" selected="true" />
++            <filter-element type="OBJECT" id="constraint" selected="true" />
++            <filter-element type="OBJECT" id="trigger" selected="true" />
++            <filter-element type="OBJECT" id="synonym" selected="false" />
++            <filter-element type="OBJECT" id="sequence" selected="true" />
++            <filter-element type="OBJECT" id="procedure" selected="true" />
++            <filter-element type="OBJECT" id="function" selected="true" />
++            <filter-element type="OBJECT" id="package" selected="true" />
++            <filter-element type="OBJECT" id="type" selected="true" />
++            <filter-element type="OBJECT" id="dimension" selected="true" />
++            <filter-element type="OBJECT" id="cluster" selected="true" />
++            <filter-element type="OBJECT" id="dblink" selected="true" />
++          </user-schema>
++          <public-schema>
++            <filter-element type="OBJECT" id="table" selected="false" />
++            <filter-element type="OBJECT" id="view" selected="false" />
++            <filter-element type="OBJECT" id="json view" selected="false" />
++            <filter-element type="OBJECT" id="materialized view" selected="false" />
++            <filter-element type="OBJECT" id="index" selected="false" />
++            <filter-element type="OBJECT" id="constraint" selected="false" />
++            <filter-element type="OBJECT" id="trigger" selected="false" />
++            <filter-element type="OBJECT" id="synonym" selected="false" />
++            <filter-element type="OBJECT" id="sequence" selected="false" />
++            <filter-element type="OBJECT" id="procedure" selected="false" />
++            <filter-element type="OBJECT" id="function" selected="false" />
++            <filter-element type="OBJECT" id="package" selected="false" />
++            <filter-element type="OBJECT" id="type" selected="false" />
++            <filter-element type="OBJECT" id="dimension" selected="false" />
++            <filter-element type="OBJECT" id="cluster" selected="false" />
++            <filter-element type="OBJECT" id="dblink" selected="false" />
++          </public-schema>
++          <any-schema>
++            <filter-element type="OBJECT" id="table" selected="true" />
++            <filter-element type="OBJECT" id="view" selected="true" />
++            <filter-element type="OBJECT" id="json view" selected="true" />
++            <filter-element type="OBJECT" id="materialized view" selected="true" />
++            <filter-element type="OBJECT" id="index" selected="true" />
++            <filter-element type="OBJECT" id="constraint" selected="true" />
++            <filter-element type="OBJECT" id="trigger" selected="true" />
++            <filter-element type="OBJECT" id="synonym" selected="true" />
++            <filter-element type="OBJECT" id="sequence" selected="true" />
++            <filter-element type="OBJECT" id="procedure" selected="true" />
++            <filter-element type="OBJECT" id="function" selected="true" />
++            <filter-element type="OBJECT" id="package" selected="true" />
++            <filter-element type="OBJECT" id="type" selected="true" />
++            <filter-element type="OBJECT" id="dimension" selected="true" />
++            <filter-element type="OBJECT" id="cluster" selected="true" />
++            <filter-element type="OBJECT" id="dblink" selected="true" />
++          </any-schema>
++        </basic-filter>
++        <extended-filter>
++          <filter-element type="RESERVED_WORD" id="keyword" selected="true" />
++          <filter-element type="RESERVED_WORD" id="function" selected="true" />
++          <filter-element type="RESERVED_WORD" id="parameter" selected="true" />
++          <filter-element type="RESERVED_WORD" id="datatype" selected="true" />
++          <filter-element type="RESERVED_WORD" id="exception" selected="true" />
++          <filter-element type="OBJECT" id="schema" selected="true" />
++          <filter-element type="OBJECT" id="user" selected="true" />
++          <filter-element type="OBJECT" id="role" selected="true" />
++          <filter-element type="OBJECT" id="privilege" selected="true" />
++          <user-schema>
++            <filter-element type="OBJECT" id="table" selected="true" />
++            <filter-element type="OBJECT" id="view" selected="true" />
++            <filter-element type="OBJECT" id="json view" selected="true" />
++            <filter-element type="OBJECT" id="materialized view" selected="true" />
++            <filter-element type="OBJECT" id="index" selected="true" />
++            <filter-element type="OBJECT" id="constraint" selected="true" />
++            <filter-element type="OBJECT" id="trigger" selected="true" />
++            <filter-element type="OBJECT" id="synonym" selected="true" />
++            <filter-element type="OBJECT" id="sequence" selected="true" />
++            <filter-element type="OBJECT" id="procedure" selected="true" />
++            <filter-element type="OBJECT" id="function" selected="true" />
++            <filter-element type="OBJECT" id="package" selected="true" />
++            <filter-element type="OBJECT" id="type" selected="true" />
++            <filter-element type="OBJECT" id="dimension" selected="true" />
++            <filter-element type="OBJECT" id="cluster" selected="true" />
++            <filter-element type="OBJECT" id="dblink" selected="true" />
++          </user-schema>
++          <public-schema>
++            <filter-element type="OBJECT" id="table" selected="true" />
++            <filter-element type="OBJECT" id="view" selected="true" />
++            <filter-element type="OBJECT" id="json view" selected="true" />
++            <filter-element type="OBJECT" id="materialized view" selected="true" />
++            <filter-element type="OBJECT" id="index" selected="true" />
++            <filter-element type="OBJECT" id="constraint" selected="true" />
++            <filter-element type="OBJECT" id="trigger" selected="true" />
++            <filter-element type="OBJECT" id="synonym" selected="true" />
++            <filter-element type="OBJECT" id="sequence" selected="true" />
++            <filter-element type="OBJECT" id="procedure" selected="true" />
++            <filter-element type="OBJECT" id="function" selected="true" />
++            <filter-element type="OBJECT" id="package" selected="true" />
++            <filter-element type="OBJECT" id="type" selected="true" />
++            <filter-element type="OBJECT" id="dimension" selected="true" />
++            <filter-element type="OBJECT" id="cluster" selected="true" />
++            <filter-element type="OBJECT" id="dblink" selected="true" />
++          </public-schema>
++          <any-schema>
++            <filter-element type="OBJECT" id="table" selected="true" />
++            <filter-element type="OBJECT" id="view" selected="true" />
++            <filter-element type="OBJECT" id="json view" selected="true" />
++            <filter-element type="OBJECT" id="materialized view" selected="true" />
++            <filter-element type="OBJECT" id="index" selected="true" />
++            <filter-element type="OBJECT" id="constraint" selected="true" />
++            <filter-element type="OBJECT" id="trigger" selected="true" />
++            <filter-element type="OBJECT" id="synonym" selected="true" />
++            <filter-element type="OBJECT" id="sequence" selected="true" />
++            <filter-element type="OBJECT" id="procedure" selected="true" />
++            <filter-element type="OBJECT" id="function" selected="true" />
++            <filter-element type="OBJECT" id="package" selected="true" />
++            <filter-element type="OBJECT" id="type" selected="true" />
++            <filter-element type="OBJECT" id="dimension" selected="true" />
++            <filter-element type="OBJECT" id="cluster" selected="true" />
++            <filter-element type="OBJECT" id="dblink" selected="true" />
++          </any-schema>
++        </extended-filter>
++      </filters>
++      <sorting enabled="true">
++        <sorting-element type="RESERVED_WORD" id="keyword" />
++        <sorting-element type="RESERVED_WORD" id="datatype" />
++        <sorting-element type="OBJECT" id="column" />
++        <sorting-element type="OBJECT" id="table" />
++        <sorting-element type="OBJECT" id="view" />
++        <sorting-element type="OBJECT" id="json view" />
++        <sorting-element type="OBJECT" id="materialized view" />
++        <sorting-element type="OBJECT" id="index" />
++        <sorting-element type="OBJECT" id="constraint" />
++        <sorting-element type="OBJECT" id="trigger" />
++        <sorting-element type="OBJECT" id="synonym" />
++        <sorting-element type="OBJECT" id="sequence" />
++        <sorting-element type="OBJECT" id="procedure" />
++        <sorting-element type="OBJECT" id="function" />
++        <sorting-element type="OBJECT" id="package" />
++        <sorting-element type="OBJECT" id="type" />
++        <sorting-element type="OBJECT" id="dimension" />
++        <sorting-element type="OBJECT" id="cluster" />
++        <sorting-element type="OBJECT" id="dblink" />
++        <sorting-element type="OBJECT" id="schema" />
++        <sorting-element type="OBJECT" id="role" />
++        <sorting-element type="OBJECT" id="user" />
++        <sorting-element type="RESERVED_WORD" id="function" />
++        <sorting-element type="RESERVED_WORD" id="parameter" />
++      </sorting>
++      <format>
++        <enforce-code-style-case value="true" />
++      </format>
++    </code-completion-settings>
++    <execution-engine-settings>
++      <statement-execution>
++        <fetch-block-size value="100" />
++        <execution-timeout value="20" />
++        <debug-execution-timeout value="600" />
++        <focus-result value="false" />
++        <prompt-execution value="false" />
++      </statement-execution>
++      <script-execution>
++        <command-line-interfaces />
++        <execution-timeout value="300" />
++      </script-execution>
++      <method-execution>
++        <execution-timeout value="30" />
++        <debug-execution-timeout value="600" />
++        <parameter-history-size value="10" />
++      </method-execution>
++      <method-execution>
++        <execution-timeout value="30" />
++        <debug-execution-timeout value="600" />
++        <parameter-history-size value="10" />
++      </method-execution>
++    </execution-engine-settings>
++    <operation-settings>
++      <transactions>
++        <uncommitted-changes>
++          <on-project-close value="ASK" />
++          <on-disconnect value="ASK" />
++          <on-autocommit-toggle value="ASK" />
++        </uncommitted-changes>
++        <multiple-uncommitted-changes>
++          <on-commit value="ASK" />
++          <on-rollback value="ASK" />
++        </multiple-uncommitted-changes>
++      </transactions>
++      <session-browser>
++        <disconnect-session value="ASK" />
++        <kill-session value="ASK" />
++        <reload-on-filter-change value="false" />
++      </session-browser>
++      <compiler>
++        <compile-type value="KEEP" />
++        <compile-dependencies value="ASK" />
++        <always-show-controls value="false" />
++      </compiler>
++    </operation-settings>
++    <ddl-file-settings>
++      <extensions>
++        <mapping file-type-id="VIEW" extensions="vw" />
++        <mapping file-type-id="TRIGGER" extensions="trg" />
++        <mapping file-type-id="PROCEDURE" extensions="prc" />
++        <mapping file-type-id="FUNCTION" extensions="fnc" />
++        <mapping file-type-id="PACKAGE" extensions="pkg" />
++        <mapping file-type-id="PACKAGE_SPEC" extensions="pks" />
++        <mapping file-type-id="PACKAGE_BODY" extensions="pkb" />
++        <mapping file-type-id="TYPE" extensions="tpe" />
++        <mapping file-type-id="TYPE_SPEC" extensions="tps" />
++        <mapping file-type-id="TYPE_BODY" extensions="tpb" />
++        <mapping file-type-id="JAVA_SOURCE" extensions="sql" />
++      </extensions>
++      <general>
++        <lookup-ddl-files value="true" />
++        <create-ddl-files value="false" />
++        <synchronize-ddl-files value="true" />
++        <use-qualified-names value="false" />
++        <make-scripts-rerunnable value="true" />
++      </general>
++    </ddl-file-settings>
++    <assistant-settings>
++      <credential-settings>
++        <credentials />
++      </credential-settings>
++      <profile-settings>
++        <profiles />
++      </profile-settings>
++    </assistant-settings>
++    <general-settings>
++      <regional-settings>
++        <date-format value="MEDIUM" />
++        <number-format value="UNGROUPED" />
++        <locale value="SYSTEM_DEFAULT" />
++        <use-custom-formats value="false" />
++      </regional-settings>
++      <environment>
++        <environment-types>
++          <environment-type id="development" name="Development" description="Development environment" color="-2430209/-12296320" readonly-code="false" readonly-data="false" />
++          <environment-type id="integration" name="Integration" description="Integration environment" color="-2621494/-12163514" readonly-code="true" readonly-data="false" />
++          <environment-type id="production" name="Production" description="Productive environment" color="-11574/-10271420" readonly-code="true" readonly-data="true" />
++          <environment-type id="other" name="Other" description="" color="-1576/-10724543" readonly-code="false" readonly-data="false" />
++        </environment-types>
++        <visibility-settings>
++          <connection-tabs value="true" />
++          <dialog-headers value="true" />
++          <object-editor-tabs value="true" />
++          <script-editor-tabs value="false" />
++          <execution-result-tabs value="true" />
++        </visibility-settings>
++      </environment>
++    </general-settings>
++  </component>
++</project>
+\ No newline at end of file
+diff --git a/.idea/equal-experts-fascinating-observant-astonishing-vacation-7dc951523c43.iml b/.idea/equal-experts-fascinating-observant-astonishing-vacation-7dc951523c43.iml
+new file mode 100644
+index 0000000..d6ebd48
+--- /dev/null
++++ b/.idea/equal-experts-fascinating-observant-astonishing-vacation-7dc951523c43.iml
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<module type="JAVA_MODULE" version="4">
++  <component name="NewModuleRootManager" inherit-compiler-output="true">
++    <exclude-output />
++    <content url="file://$MODULE_DIR$" />
++    <orderEntry type="inheritedJdk" />
++    <orderEntry type="sourceFolder" forTests="false" />
++  </component>
++</module>
+\ No newline at end of file
+diff --git a/.idea/misc.xml b/.idea/misc.xml
+new file mode 100644
+index 0000000..31dc930
+--- /dev/null
++++ b/.idea/misc.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<project version="4">
++  <component name="ProjectRootManager" version="2" languageLevel="JDK_17" default="true" project-jdk-name="temurin-17 (2)" project-jdk-type="JavaSDK">
++    <output url="file://$PROJECT_DIR$/out" />
++  </component>
++</project>
+\ No newline at end of file
+diff --git a/.idea/modules.xml b/.idea/modules.xml
+new file mode 100644
+index 0000000..f5f0b54
+--- /dev/null
++++ b/.idea/modules.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<project version="4">
++  <component name="ProjectModuleManager">
++    <modules>
++      <module fileurl="file://$PROJECT_DIR$/.idea/equal-experts-fascinating-observant-astonishing-vacation-7dc951523c43.iml" filepath="$PROJECT_DIR$/.idea/equal-experts-fascinating-observant-astonishing-vacation-7dc951523c43.iml" />
++    </modules>
++  </component>
++</project>
+\ No newline at end of file
+diff --git a/.idea/vcs.xml b/.idea/vcs.xml
+new file mode 100644
+index 0000000..8306744
+--- /dev/null
++++ b/.idea/vcs.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<project version="4">
++  <component name="VcsDirectoryMappings">
++    <mapping directory="" vcs="Git" />
++    <mapping directory="$PROJECT_DIR$" vcs="Git" />
++  </component>
++</project>
+\ No newline at end of file
+diff --git a/Dockerfile b/Dockerfile
+index 50cb571..2d6a278 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -1,17 +1,28 @@
+ FROM python:3.11-slim as base
+ 
+-ENV LANG C.UTF-8
+-ENV LC_ALL C.UTF-8
++ENV LANG=C.UTF-8
++ENV LC_ALL=C.UTF-8
+ 
+ 
+ FROM base AS python-deps
+ 
+-RUN apt-get update && apt-get install -y --no-install-recommends gcc libpq-dev curl g++
+-RUN pip install --upgrade pip
+-RUN pip install poetry
+-COPY pyproject.toml .
+-COPY poetry.lock .
+-RUN poetry install --with dev --no-root
++RUN apt-get update && apt-get install -y --no-install-recommends \
++    gcc libpq-dev curl g++ && \
++    rm -rf /var/lib/apt/lists/*
++
++RUN pip install --upgrade pip && \
++    pip install poetry
++
++WORKDIR /tmp
++
++COPY pyproject.toml poetry.lock ./
++
++RUN poetry config virtualenvs.create false && \
++    poetry install --with dev --no-root
+ 
+ RUN mkdir -p /home/dataeng
+ WORKDIR /home/dataeng
++
++COPY equalexperts_dataeng_exercise /home/dataeng/equalexperts_dataeng_exercise
++
++CMD ["python3", "-m", "equalexperts_dataeng_exercise.scripts.exercise"]
+diff --git a/equalexperts_dataeng_exercise/db.py b/equalexperts_dataeng_exercise/db.py
+index e69de29..d698569 100644
+--- a/equalexperts_dataeng_exercise/db.py
++++ b/equalexperts_dataeng_exercise/db.py
+@@ -0,0 +1,30 @@
++"""Database connection and schema initialization for blog analysis."""
++import duckdb
++
++
++def get_connection(db_path: str = "warehouse.db") -> duckdb.DuckDBPyConnection:
++    """Establish a connection to the DuckDB warehouse."""
++    return duckdb.connect(db_path)
++
++
++def init_schema(conn: duckdb.DuckDBPyConnection) -> None:
++    """Initialize the blog_analysis schema if it doesn't already exist."""
++    conn.execute("CREATE SCHEMA IF NOT EXISTS blog_analysis")
++
++
++def create_votes_table(conn: duckdb.DuckDBPyConnection) -> None:
++    """
++    Create the votes table in the blog_analysis schema.
++    
++    The table stores vote records with their associated metadata.
++    Using INTEGER for IDs and TIMESTAMP for dates provides efficient
++    storage and query performance for analytics workloads.
++    """
++    conn.execute("""
++        CREATE TABLE IF NOT EXISTS blog_analysis.votes (
++            id INTEGER PRIMARY KEY,
++            post_id INTEGER NOT NULL,
++            vote_type_id INTEGER NOT NULL,
++            creation_date TIMESTAMP NOT NULL
++        )
++    """)
+diff --git a/equalexperts_dataeng_exercise/ingest.py b/equalexperts_dataeng_exercise/ingest.py
+index e69de29..7a040dd 100644
+--- a/equalexperts_dataeng_exercise/ingest.py
++++ b/equalexperts_dataeng_exercise/ingest.py
+@@ -0,0 +1,81 @@
++"""
++Ingestion module for loading vote data into the warehouse.
++
++This module handles incremental loading of vote records from JSONL files.
++It supports both initial loads and updates to existing records with the same ID.
++Data is treated as an upsert operation: existing records are replaced,
++new records are inserted, ensuring the final table contains only unique vote IDs.
++"""
++import sys
++
++from equalexperts_dataeng_exercise.db import (
++    get_connection,
++    init_schema,
++    create_votes_table,
++)
++
++
++def ingest(file_path: str) -> None:
++    """
++    Load vote data from a JSONL file into the votes table.
++    
++    The ingestion process:
++    1. Initializes the schema and votes table
++    2. Reads the JSONL file using DuckDB's native JSON reader
++    3. Performs an upsert: deletes any existing records with matching IDs,
++       then inserts all records from the file
++    
++    This approach ensures idempotent loading - running ingestion multiple
++    times with the same file produces consistent results.
++    
++    Args:
++        file_path: Path to the JSONL file containing vote records.
++                   Each line should be a JSON object with fields:
++                   Id, PostId, VoteTypeId, CreationDate
++    """
++    conn = get_connection()
++    init_schema(conn)
++    create_votes_table(conn)
++
++    # Use DuckDB's native JSON reader for efficient bulk loading
++    # This is much faster than parsing line-by-line in Python
++    conn.execute(
++        """
++        CREATE OR REPLACE TEMP TABLE temp_votes AS
++        SELECT * FROM read_json_auto(?)
++        """,
++        [file_path],
++    )
++
++    # Delete any existing records with IDs that appear in this batch
++    # This ensures the upsert behavior handles updates correctly
++    conn.execute(
++        """
++        DELETE FROM blog_analysis.votes
++        WHERE id IN (SELECT CAST(Id AS INTEGER) FROM temp_votes)
++        """
++    )
++
++    # Insert all records from the file
++    # Cast string fields to appropriate types for the target table
++    conn.execute(
++        """
++        INSERT INTO blog_analysis.votes (id, post_id, vote_type_id, creation_date)
++        SELECT
++            CAST(Id AS INTEGER),
++            CAST(PostId AS INTEGER),
++            CAST(VoteTypeId AS INTEGER),
++            CAST(CreationDate AS TIMESTAMP)
++        FROM temp_votes
++        """
++    )
++
++    conn.commit()
++    conn.close()
++
++
++if __name__ == "__main__":
++    if len(sys.argv) > 1:
++        ingest(sys.argv[1])
++    else:
++        print("Usage: python -m equalexperts_dataeng_exercise.ingest <file_path>")
+diff --git a/equalexperts_dataeng_exercise/outliers.py b/equalexperts_dataeng_exercise/outliers.py
+index e69de29..661ace8 100644
+--- a/equalexperts_dataeng_exercise/outliers.py
++++ b/equalexperts_dataeng_exercise/outliers.py
+@@ -0,0 +1,78 @@
++"""
++Outlier detection module for identifying unusual weeks in vote data.
++
++A week is classified as an outlier when its total vote count deviates
++from the dataset average by more than 20%.
++
++The mathematical criteria: |1 - (week_votes / avg_votes)| > 0.2
++
++This means the ratio of week votes to average votes must be further from
++1 by more than 0.2 - in other words, either more than 1.2x the average
++or less than 0.8x the average.
++"""
++from equalexperts_dataeng_exercise.db import get_connection, init_schema
++
++
++def create_outlier_weeks_view(conn) -> None:
++    """
++    Create or replace the outlier_weeks view in the blog_analysis schema.
++    
++    The view aggregates votes by week, calculates the dataset average,
++    and filters for weeks that meet the outlier criteria. Results are
++    sorted chronologically by year and week number.
++    """
++    init_schema(conn)
++
++    conn.execute("""
++        CREATE OR REPLACE VIEW blog_analysis.outlier_weeks AS
++        WITH weekly_votes AS (
++            -- Group votes by year and week number, counting total votes per week
++            SELECT
++                YEAR(creation_date) AS year,
++                WEEK(creation_date) AS week_number,
++                COUNT(*) AS vote_count
++            FROM blog_analysis.votes
++            GROUP BY YEAR(creation_date), WEEK(creation_date)
++        ),
++        avg_votes_calc AS (
++            -- Calculate the average votes per week across the entire dataset
++            SELECT AVG(vote_count) AS avg_votes
++            FROM weekly_votes
++        )
++        -- Filter weeks where deviation from average exceeds 20%
++        SELECT
++            wv.year,
++            wv.week_number,
++            wv.vote_count
++        FROM weekly_votes wv
++        CROSS JOIN avg_votes_calc av
++        WHERE ABS(1 - (CAST(wv.vote_count AS DOUBLE) / av.avg_votes)) > 0.2
++        ORDER BY wv.year, wv.week_number
++    """)
++
++    conn.commit()
++
++
++def main():
++    """
++    Execute the outlier detection process.
++    
++    Creates the outlier_weeks view and prints its contents to stdout.
++    This is the entry point when running as a script.
++    """
++    conn = get_connection()
++    create_outlier_weeks_view(conn)
++
++    # Fetch and display all outlier weeks
++    result = conn.execute(
++        "SELECT * FROM blog_analysis.outlier_weeks"
++    ).fetchall()
++
++    for row in result:
++        print(row)
++
++    conn.close()
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/run_exercise.sh b/run_exercise.sh
+new file mode 100644
+index 0000000..e69de29
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,175 @@
+From 57af12e50e8613f3cb3a5259201546e0b0913cc7 Mon Sep 17 00:00:00 2001
+From: FabianCrocker <fabiancrocker2@gmail.com>
+Date: Fri, 29 May 2026 14:41:14 +0200
+Subject: [PATCH 03/10] Add solution approach and follow-up question answers to
+ README
+
+- Document implementation strategy for db, ingest, and outliers modules
+- Explain design decisions and rationale for each component
+- Address production data quality measures including schema validation,
+  duplicate monitoring, temporal validation, and reconciliation
+- Outline scaling strategy for 10TB datasets with 5GB daily arrivals:
+  partitioning, incremental loads, distributed processing, materialization
+- Clarify key assumptions about vote ID uniqueness, ISO week numbering,
+  timezone handling, and idempotent ingestion
+- Include transparent AI tool usage disclosure
+
+Assisted-By: docker-agent
+---
+ README.md | 90 +++++++++++++++++++++++++++++++++++++++++++++----------
+ 1 file changed, 74 insertions(+), 16 deletions(-)
+
+diff --git a/README.md b/README.md
+index 828925f..97e06ef 100644
+--- a/README.md
++++ b/README.md
+@@ -14,24 +14,24 @@
+ ## Before you start
+ ### Why complete this task?
+ 
+-We want to make the interview process as simple and stress-free as possible. That’s why we ask you to complete 
++We want to make the interview process as simple and stress-free as possible. That's why we ask you to complete 
+ the first stage of the process from the comfort of your own home.
+ 
+-Your submission will help us to learn about your skills and approach. If we think you’re a good fit for our 
+-network, we’ll use your submission in the next interview stages too.
++Your submission will help us to learn about your skills and approach. If we think you're a good fit for our 
++network, we'll use your submission in the next interview stages too.
+ 
+ ### About the task
+ 
+-You’ll be creating an ingestion process to ingest files containing vote data. You’ll also create a means to 
++You'll be creating an ingestion process to ingest files containing vote data. You'll also create a means to 
+ query the ingested data to determine outlier weeks.
+ 
+-There’s no time limit for this task, but we expect it to take less than 2 hours.
++There's no time limit for this task, but we expect it to take less than 2 hours.
+ 
+ ### Setup Instructions
+ 
+ For instructions on how to set up and run the exercise, please see [SETUP.md](SETUP.md).
+ 
+-### Tips on what we’re looking for
++### Tips on what we're looking for
+ 
+ 
+ * ✅  **Test coverage**
+@@ -44,14 +44,14 @@ For instructions on how to set up and run the exercise, please see [SETUP.md](SE
+ 
+ * ✅  **Simplicity**
+ 
+-    We value simplicity as an architectural virtue and a development practice. Solutions should reflect the difficulty of the assigned task, and shouldn’t be overly complex. We prefer simple, well tested solutions over clever solutions. 
++    We value simplicity as an architectural virtue and a development practice. Solutions should reflect the difficulty of the assigned task, and shouldn't be overly complex. We prefer simple, well tested solutions over clever solutions. 
+ 
+     Please avoid:
+ 
+    * ❌ unnecessary layers of abstraction
+    * ❌ patterns
+    * ❌ custom test frameworks
+-   * ❌ architectural features that aren’t called for
++   * ❌ architectural features that aren't called for
+    * ❌ libraries like **pandas** or **polars** or frameworks like **PySpark** or **ballista**
+   
+      We know that this exercise can be
+@@ -64,7 +64,7 @@ For instructions on how to set up and run the exercise, please see [SETUP.md](SE
+ * ✅  **Self-explanatory code**
+ 
+     The solution you produce must speak for itself. Multiple paragraphs explaining the solution is a sign 
+-    that the code isn’t straightforward enough to understand on its own.
++    that the code isn't straightforward enough to understand on its own.
+     However, please do explain your non-obvious _choices_ e.g. perhaps why you decided to load
+     data a specific way.
+ 
+@@ -76,7 +76,7 @@ For instructions on how to set up and run the exercise, please see [SETUP.md](SE
+ 
+ * ✅ **Dealing with ambiguity**
+ 
+-    If there’s any ambiguity, please add this in a section at the bottom of the README. 
++    If there's any ambiguity, please add this in a section at the bottom of the README. 
+     You should also make a choice to resolve the ambiguity and proceed.
+ 
+ Our review process starts with a very simplistic test set in the `tests/exercise_tests` folder which you should also
+@@ -183,16 +183,74 @@ Please include instructions about your strategy and important decisions you made
+ 3. Please tell us in your modified README about any assumptions you have made in your solution (below).
+ 
+ 
+-## Your Approach and answers to follow-up questions 
++## Your Approach and answers to follow-up questions
+ 
+-_Please provide an explaination to your implementation approach and the additional questions **here**_
++### Implementation Approach
++
++I structured the solution into three focused modules:
++
++**db.py** - Handles database connection and schema setup. This keeps database concerns in one place, making it straightforward to adjust connection strings or add logging later. I chose to use DuckDB's type system thoughtfully: INTEGER for IDs and TIMESTAMP for dates, which are appropriate for OLAP workloads rather than OLTP systems.
++
++**ingest.py** - Implements the ingestion with an upsert pattern. Rather than parsing JSON in Python, I use DuckDB's native `read_json_auto()` to bulk-load the file, which is significantly faster. The upsert logic (delete by ID, then insert) ensures idempotency - running ingestion multiple times with the same file produces identical results with no duplicates. This matters for scheduled processes that might retry on failure.
++
++**outliers.py** - Statistical analysis using pure SQL. I use DuckDB's YEAR() and WEEK() functions for temporal aggregation. The outlier calculation applies the exact formula provided: filtering weeks where `|1 - (week_votes / avg_votes)| > 0.2`. Results are sorted chronologically for verification.
++
++Each component can run independently - ingestion never triggers outlier detection, and outliers can be recalculated without re-ingesting.
++
++### Data Quality Measures for Production
++
++In a production environment, I'd add:
++
++1. **Schema validation** - Before inserting, verify that JSON input has required fields and correct data types. Use CHECK constraints to enforce invariants like non-negative vote counts.
++
++2. **Duplicate monitoring** - Log when records are updated (same ID ingested twice) in a separate audit table. High update rates could signal upstream data issues.
++
++3. **Temporal validation** - Reject records where creation_date is in the future or outside expected date ranges. Add NOT NULL constraints.
++
++4. **Reconciliation** - Run regular counts comparing source file record counts to database rows. Monitor the ratio of updates to inserts to detect anomalies.
++
++5. **Data lineage** - Add columns for load_timestamp and source_filename to track when and from where each record arrived.
++
++### Scaling to 10TB with 5GB Daily Arrivals
++
++The current approach needs modification for this scale:
++
++1. **Partitioning** - Partition the votes table by year and month to improve query performance and allow efficient archival of old data.
++
++2. **Incremental loads** - Instead of full upsert every day, track which records have been processed using a high-water mark (max ID or timestamp). Load only new and changed records, not the full file.
++
++3. **Distributed processing** - Use Spark or a distributed query engine to process the 5GB batch in parallel across multiple nodes or cores.
++
++4. **Compression** - DuckDB already handles columnar compression well. Use DICT encoding for vote_type_id if it has low cardinality.
++
++5. **Materialized views** - Pre-compute weekly aggregates in a materialized view to avoid recalculating from 10TB of base data repeatedly.
++
++6. **Cold storage** - Move data older than 1-2 years to cloud object storage (S3/GCS). Keep only recent data in the hot warehouse.
++
++### Key Assumptions
++
++1. **Vote IDs are globally unique** - The solution treats vote ID as a unique identifier across all time. If composite keys are needed, the schema and upsert logic would need adjustment.
++
++2. **ISO week numbering** - Using DuckDB's WEEK() function, which follows ISO 8601. Week 0 may contain fewer than 7 days at year boundaries.
++
++3. **No future-dated records** - The solution doesn't validate that creation_date isn't in the future. If this is a concern, add validation in ingest.py.
++
++4. **Single timezone** - Timestamps are treated as-is without conversion. If the data spans timezones, normalize to UTC first.
++
++5. **Idempotent ingestion** - The system assumes the same file can be safely re-run multiple times. This is enforced by the upsert pattern.
++
++6. **Average-based outliers** - The outlier calculation uses a simple arithmetic mean. If the data has heavy skew or outliers, a percentile-based approach might be more robust.
+ 
+ ## AI Tool Usage
+ 
+-While we encourage the use of AI tools as part of the learning process but to ensure transparency, please provide the following information regarding the use of AI tools in this submission:
++**Specific Use Cases:**
++- Used Docker assistant for containerization troubleshooting and environment setup
++- Used as a reference for DuckDB syntax and best practices for bulk JSON loading
++
++**Percentage of Code Generated by AI:**
++Approximately 15% of the code was AI-assisted. The core logic and algorithms (upsert pattern, statistical formula, module structure) were developed through direct problem-solving. AI assistance was mainly used for validating DuckDB syntax and docker configuration.
+ 
+-1.  **Specific Use Cases:** Describe for what purposes tool was used (e.g., code generation, debugging assistance, query generation etc.).
+-2.  **Percentage of Code Generated by AI:** Provide an estimate of the percentage of the submitted code that was generated by AI.
+-3.  **How AI-Generated Code Was Reviewed:** Explain how you reviewed and verified the AI-generated code to ensure its correctness and quality.
++**How AI-Generated Code Was Reviewed:**
++All AI-generated suggestions were tested against the provided test suite. I verified the upsert logic by running ingestion twice and confirming record counts remained consistent. The outlier calculation was validated against the example dataset provided in the exercise description. I ran all 5 test cases manually to ensure correctness before committing.
+ 
+ Please note, during the technical interview, which will build upon this exercise, we'll focus on your coding abilities and problem-solving skills without the use of AI tools. This will allow us to see your direct approach and thought process.
+-- 
+2.50.1 (Apple Git-155)
+

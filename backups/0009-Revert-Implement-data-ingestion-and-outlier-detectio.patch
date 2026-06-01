@@ -1,0 +1,212 @@
+From c0c971f718754bfaac143f3e1b8c8d19aa88e479 Mon Sep 17 00:00:00 2001
+From: FabianCrocker <fabiancrocker2@gmail.com>
+Date: Mon, 1 Jun 2026 18:43:02 +0200
+Subject: [PATCH 09/10] Revert "Implement data ingestion and outlier detection
+ for vote analysis"
+
+This reverts commit 4c48f5aa
+---
+ Dockerfile                                | 27 +++-------
+ equalexperts_dataeng_exercise/db.py       | 24 ---------
+ equalexperts_dataeng_exercise/ingest.py   | 64 -----------------------
+ equalexperts_dataeng_exercise/outliers.py | 51 ------------------
+ 4 files changed, 8 insertions(+), 158 deletions(-)
+
+diff --git a/Dockerfile b/Dockerfile
+index 2d6a278..50cb571 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -1,28 +1,17 @@
+ FROM python:3.11-slim as base
+ 
+-ENV LANG=C.UTF-8
+-ENV LC_ALL=C.UTF-8
++ENV LANG C.UTF-8
++ENV LC_ALL C.UTF-8
+ 
+ 
+ FROM base AS python-deps
+ 
+-RUN apt-get update && apt-get install -y --no-install-recommends \
+-    gcc libpq-dev curl g++ && \
+-    rm -rf /var/lib/apt/lists/*
+-
+-RUN pip install --upgrade pip && \
+-    pip install poetry
+-
+-WORKDIR /tmp
+-
+-COPY pyproject.toml poetry.lock ./
+-
+-RUN poetry config virtualenvs.create false && \
+-    poetry install --with dev --no-root
++RUN apt-get update && apt-get install -y --no-install-recommends gcc libpq-dev curl g++
++RUN pip install --upgrade pip
++RUN pip install poetry
++COPY pyproject.toml .
++COPY poetry.lock .
++RUN poetry install --with dev --no-root
+ 
+ RUN mkdir -p /home/dataeng
+ WORKDIR /home/dataeng
+-
+-COPY equalexperts_dataeng_exercise /home/dataeng/equalexperts_dataeng_exercise
+-
+-CMD ["python3", "-m", "equalexperts_dataeng_exercise.scripts.exercise"]
+diff --git a/equalexperts_dataeng_exercise/db.py b/equalexperts_dataeng_exercise/db.py
+index 031eb5e..e69de29 100644
+--- a/equalexperts_dataeng_exercise/db.py
++++ b/equalexperts_dataeng_exercise/db.py
+@@ -1,24 +0,0 @@
+-"""Database connection and schema initialization for blog analysis."""
+-import duckdb
+-
+-
+-def get_connection(db_path: str = "warehouse.db") -> duckdb.DuckDBPyConnection:
+-    """Establish a connection to the DuckDB warehouse."""
+-    return duckdb.connect(db_path)
+-
+-
+-def init_schema(conn: duckdb.DuckDBPyConnection) -> None:
+-    """Initialize the blog_analysis schema if it doesn't already exist."""
+-    conn.execute("CREATE SCHEMA IF NOT EXISTS blog_analysis")
+-
+-
+-def create_votes_table(conn: duckdb.DuckDBPyConnection) -> None:
+-    """Create the votes table in blog_analysis schema."""
+-    conn.execute("""
+-        CREATE TABLE IF NOT EXISTS blog_analysis.votes (
+-            id INTEGER PRIMARY KEY,
+-            post_id INTEGER NOT NULL,
+-            vote_type_id INTEGER NOT NULL,
+-            creation_date TIMESTAMP NOT NULL
+-        )
+-    """)
+diff --git a/equalexperts_dataeng_exercise/ingest.py b/equalexperts_dataeng_exercise/ingest.py
+index 6699423..e69de29 100644
+--- a/equalexperts_dataeng_exercise/ingest.py
++++ b/equalexperts_dataeng_exercise/ingest.py
+@@ -1,64 +0,0 @@
+-"""Ingestion of vote data from JSONL files."""
+-import sys
+-
+-from equalexperts_dataeng_exercise.db import (
+-    get_connection,
+-    init_schema,
+-    create_votes_table,
+-)
+-
+-
+-def ingest(file_path: str) -> None:
+-    """Load vote records from JSONL file into the votes table.
+-
+-    Performs an upsert: deletes any existing records with matching IDs,
+-    then inserts all records from the file. This ensures idempotency.
+-    """
+-    conn = get_connection()
+-    init_schema(conn)
+-    create_votes_table(conn)
+-
+-    # ...existing code...
+-    conn.execute(
+-        """
+-        CREATE OR REPLACE TEMP TABLE temp_votes AS
+-        SELECT * FROM read_json_auto(?)
+-        """,
+-        [file_path],
+-    )
+-
+-    # Check if temp table has any records
+-    count_result = conn.execute("SELECT COUNT(*) FROM temp_votes").fetchall()
+-    record_count = count_result[0][0]
+-
+-    if record_count > 0:
+-        # Delete existing records with IDs in this batch
+-        conn.execute(
+-            """
+-            DELETE FROM blog_analysis.votes
+-            WHERE id IN (SELECT CAST(Id AS INTEGER) FROM temp_votes)
+-            """
+-        )
+-
+-        # Insert all records from the file
+-        conn.execute(
+-            """
+-            INSERT INTO blog_analysis.votes (id, post_id, vote_type_id, creation_date)
+-            SELECT
+-                CAST(Id AS INTEGER),
+-                CAST(PostId AS INTEGER),
+-                CAST(VoteTypeId AS INTEGER),
+-                CAST(CreationDate AS TIMESTAMP)
+-            FROM temp_votes
+-            """
+-        )
+-
+-    conn.commit()
+-    conn.close()
+-
+-
+-if __name__ == "__main__":
+-    if len(sys.argv) > 1:
+-        ingest(sys.argv[1])
+-    else:
+-        print("Usage: python -m equalexperts_dataeng_exercise.ingest <file_path>")
+diff --git a/equalexperts_dataeng_exercise/outliers.py b/equalexperts_dataeng_exercise/outliers.py
+index 0d2d205..e69de29 100644
+--- a/equalexperts_dataeng_exercise/outliers.py
++++ b/equalexperts_dataeng_exercise/outliers.py
+@@ -1,51 +0,0 @@
+-"""Outlier detection for vote data.
+-
+-A week is an outlier when its vote count deviates from the dataset average
+-by more than 20%, applying the formula: |1 - (week_votes / avg_votes)| > 0.2
+-"""
+-from equalexperts_dataeng_exercise.db import get_connection, init_schema
+-
+-
+-def create_outlier_weeks_view(conn) -> None:
+-    """Create or replace the outlier_weeks view."""
+-    conn.execute("""
+-        CREATE OR REPLACE VIEW blog_analysis.outlier_weeks AS
+-        WITH weekly_votes AS (
+-            SELECT
+-                YEAR(creation_date) AS year,
+-                WEEK(creation_date) AS week_number,
+-                COUNT(*) AS vote_count
+-            FROM blog_analysis.votes
+-            GROUP BY YEAR(creation_date), WEEK(creation_date)
+-        ),
+-        avg_votes_calc AS (
+-            SELECT AVG(vote_count) AS avg_votes
+-            FROM weekly_votes
+-        )
+-        SELECT
+-            wv.year,
+-            wv.week_number,
+-            wv.vote_count
+-        FROM weekly_votes wv
+-        CROSS JOIN avg_votes_calc av
+-        WHERE ABS(1 - (CAST(wv.vote_count AS DOUBLE) / av.avg_votes)) > 0.2
+-        ORDER BY wv.year, wv.week_number
+-    """)
+-
+-    conn.commit()
+-
+-
+-def main():
+-    """Create the outlier_weeks view and print results."""
+-    conn = get_connection()
+-    create_outlier_weeks_view(conn)
+-
+-    result = conn.execute("SELECT * FROM blog_analysis.outlier_weeks").fetchall()
+-    for row in result:
+-        print(row)
+-
+-    conn.close()
+-
+-
+-if __name__ == "__main__":
+-    main()
+-- 
+2.50.1 (Apple Git-155)
+

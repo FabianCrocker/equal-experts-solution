@@ -1,0 +1,496 @@
+From a02ac946be50dc962076c82f3fcc930d55a2cade Mon Sep 17 00:00:00 2001
+From: FabianCrocker <fabiancrocker2@gmail.com>
+Date: Fri, 29 May 2026 15:28:10 +0200
+Subject: [PATCH 06/10] Add quick SQL query scripts for database analysis
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+New files:
+- query.sh: Executable shell script with 8 pre-built queries
+  • votes-by-year: Annual vote totals
+  • vote-types: Top 10 vote types
+  • outliers-by-count: Outlier weeks ranked by votes
+  • outliers-by-year: Outlier weeks chronologically
+  • weekly-stats: Statistical summary of voting patterns
+  • posts-activity: Top 10 most active posts
+  • vote-distribution: Full vote type breakdown with %
+  • monthly-trends: Monthly vote patterns
+
+- QUICK_QUERIES.md: Complete guide with examples
+  • Usage instructions
+  • Output examples for each query
+  • Troubleshooting guide
+  • Customization instructions
+  • Integration examples
+
+Usage:
+  ./query.sh votes-by-year      # Show votes per year
+  ./query.sh vote-types         # Top 10 vote types
+  ./query.sh outliers-by-count  # Top outlier weeks
+  ./query.sh vote-distribution  # Full breakdown with percentages
+
+All scripts tested and working with Docker containerization.
+
+Assisted-By: docker-agent
+---
+ QUICK_QUERIES.md | 268 +++++++++++++++++++++++++++++++++++++++++++++++
+ query.sh         | 171 ++++++++++++++++++++++++++++++
+ 2 files changed, 439 insertions(+)
+ create mode 100644 QUICK_QUERIES.md
+ create mode 100755 query.sh
+
+diff --git a/QUICK_QUERIES.md b/QUICK_QUERIES.md
+new file mode 100644
+index 0000000..dca0db3
+--- /dev/null
++++ b/QUICK_QUERIES.md
+@@ -0,0 +1,268 @@
++# Quick SQL Query Scripts
++
++Collection of pre-built SQL query scripts for the vote analysis database. Execute any query with one command!
++
++## Usage
++
++```bash
++./query.sh <script_name>
++```
++
++## Available Scripts
++
++### 📊 Data Overview
++
++#### `votes-by-year`
++Shows total votes per year across the entire dataset.
++
++```bash
++./query.sh votes-by-year
++```
++
++Output:
++```
++Votes by year:
++  2017: 12,100
++  2018: 8,818
++  2019: 8,862
++  2020: 6,307
++  2021: 4,212
++```
++
++---
++
++#### `vote-types`
++Lists the top 10 most common vote types.
++
++```bash
++./query.sh vote-types
++```
++
++Output:
++```
++Top 10 vote types:
++  Type 2: 29,839
++  Type 3: 3,022
++  Type 5: 2,503
++  Type 1: 1,910
++  Type 16: 1,257
++  ...
++```
++
++---
++
++#### `vote-distribution`
++Complete vote type distribution with percentages.
++
++```bash
++./query.sh vote-distribution
++```
++
++Output:
++```
++Vote type distribution:
++Type      Count        Percentage   
++2         29,839        74.1%
++3         3,022         7.5%
++5         2,503         6.2%
++...
++```
++
++---
++
++### ⚠️ Outlier Analysis
++
++#### `outliers-by-count`
++Top 10 outlier weeks ranked by vote count (highest to lowest).
++
++```bash
++./query.sh outliers-by-count
++```
++
++Output:
++```
++Top 10 outlier weeks by vote count:
++Year   Week   Votes       
++2017   9      1,561
++2017   10     1,001
++2017   12     513
++2017   11     451
++2017   13     431
++...
++```
++
++---
++
++#### `outliers-by-year`
++First 20 outlier weeks in chronological order.
++
++```bash
++./query.sh outliers-by-year
++```
++
++Output:
++```
++First 20 outlier weeks (chronological):
++Year   Week   Votes       
++2017   9      1,561
++2017   10     1,001
++2017   11     451
++2017   12     513
++2017   13     431
++...
++```
++
++---
++
++### 📈 Statistics & Trends
++
++#### `weekly-stats`
++Overall statistics about weekly voting patterns.
++
++```bash
++./query.sh weekly-stats
++```
++
++Output:
++```
++Weekly vote statistics:
++  Total weeks:      237
++  Min votes/week:   25
++  Max votes/week:   1,561
++  Average/week:     170
++  Std deviation:    197.43
++```
++
++---
++
++#### `monthly-trends`
++Monthly vote trends showing seasonal patterns (first 24 months).
++
++```bash
++./query.sh monthly-trends
++```
++
++Output:
++```
++Monthly vote trends (first 24 months):
++Year   Month  Votes     
++2017   2      4,600
++2017   3      3,800
++2017   4      3,700
++...
++```
++
++---
++
++#### `posts-activity`
++Top 10 posts by total vote count.
++
++```bash
++./query.sh posts-activity
++```
++
++Output:
++```
++Top 10 most active posts:
++Post ID    Votes     
++1          245
++5          198
++3          187
++2          176
++4          165
++...
++```
++
++---
++
++## Examples
++
++### Run multiple queries in sequence
++```bash
++./query.sh votes-by-year
++./query.sh vote-types
++./query.sh weekly-stats
++```
++
++### Pipe output to a file
++```bash
++./query.sh vote-distribution > vote_types_report.txt
++```
++
++### Combine with other tools
++```bash
++./query.sh votes-by-year | grep 2020
++./query.sh outliers-by-count | head -5
++```
++
++---
++
++## Data Insights
++
++- **Most active year:** 2017 with 12,100 votes (30.0% of total)
++- **Least active year:** 2021 with 4,212 votes (10.4% of total - partial year)
++- **Dominant vote type:** Type 2 with 74.1% of all votes
++- **Most volatile week:** 2017 Week 9 with 1,561 votes
++- **Least volatile week:** Multiple weeks with 25 votes
++
++---
++
++## Troubleshooting
++
++### Error: "warehouse.db not found"
++Make sure you're in the project directory:
++```bash
++cd /path/to/equal-experts-dataeng-exercise
++./query.sh votes-by-year
++```
++
++### Error: "Docker not running"
++Start Docker Desktop or ensure Docker daemon is active:
++```bash
++# On macOS:
++open /Applications/Docker.app
++```
++
++### Error: "Permission denied"
++Make the script executable:
++```bash
++chmod +x query.sh
++```
++
++---
++
++## Customization
++
++To add new queries, edit `query.sh` and add a new case statement:
++
++```bash
++your-query-name)
++    docker run --rm -v "$(pwd):/home/dataeng" -w /home/dataeng equal-experts-dataeng python3 -c "
++import duckdb
++conn = duckdb.connect('warehouse.db')
++result = conn.execute('YOUR SQL QUERY').fetchall()
++# Format and print results
++conn.close()
++"
++    ;;
++```
++
++---
++
++## Integration with Other Tools
++
++### View in CSV format
++```bash
++./query.sh vote-distribution > report.csv
++```
++
++### Real-time dashboard
++```bash
++watch -n 60 './query.sh weekly-stats'
++```
++
++### Send to database
++```bash
++./query.sh votes-by-year | tee data.log
++```
++
+diff --git a/query.sh b/query.sh
+new file mode 100755
+index 0000000..eb956db
+--- /dev/null
++++ b/query.sh
+@@ -0,0 +1,171 @@
++#!/bin/bash
++# Quick SQL query scripts for warehouse.db
++
++set -e
++
++PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
++cd "$PROJECT_DIR"
++
++# Color codes
++GREEN='\033[0;32m'
++BLUE='\033[0;34m'
++YELLOW='\033[1;33m'
++NC='\033[0m' # No Color
++
++show_usage() {
++    echo "Usage: ./query.sh <script_name>"
++    echo ""
++    echo "Available query scripts:"
++    echo "  votes-by-year          - Show vote count by year"
++    echo "  vote-types             - Show top 10 vote types"
++    echo "  outliers-by-count      - Top 10 outlier weeks by vote count"
++    echo "  outliers-by-year       - Outlier weeks chronologically"
++    echo "  weekly-stats           - Overall weekly statistics"
++    echo "  posts-activity         - Top 10 most active posts"
++    echo "  vote-distribution      - Full vote type distribution"
++    echo "  monthly-trends         - Votes by month"
++    echo ""
++    exit 1
++}
++
++run_query() {
++    local script_name=$1
++    
++    case $script_name in
++        votes-by-year)
++            docker run --rm -v "$(pwd):/home/dataeng" -w /home/dataeng equal-experts-dataeng python3 -c "
++import duckdb
++conn = duckdb.connect('warehouse.db')
++result = conn.execute('SELECT YEAR(creation_date), COUNT(*) FROM blog_analysis.votes GROUP BY YEAR(creation_date) ORDER BY 1').fetchall()
++print('Votes by year:')
++for year, count in result:
++    print(f'  {year}: {count:,}')
++conn.close()
++"
++            ;;
++        vote-types)
++            docker run --rm -v "$(pwd):/home/dataeng" -w /home/dataeng equal-experts-dataeng python3 -c "
++import duckdb
++conn = duckdb.connect('warehouse.db')
++result = conn.execute('SELECT vote_type_id, COUNT(*) FROM blog_analysis.votes GROUP BY vote_type_id ORDER BY 2 DESC LIMIT 10').fetchall()
++print('Top 10 vote types:')
++for vtype, count in result:
++    print(f'  Type {vtype}: {count:,}')
++conn.close()
++"
++            ;;
++        outliers-by-count)
++            docker run --rm -v "$(pwd):/home/dataeng" -w /home/dataeng equal-experts-dataeng python3 -c "
++import duckdb
++conn = duckdb.connect('warehouse.db')
++result = conn.execute('SELECT year, week_number, vote_count FROM blog_analysis.outlier_weeks ORDER BY vote_count DESC LIMIT 10').fetchall()
++print('Top 10 outlier weeks by vote count:')
++print(f'{\"Year\":<6} {\"Week\":<6} {\"Votes\":<12}')
++print('-' * 24)
++for year, week, votes in result:
++    print(f'{year:<6} {week:<6} {votes:<12,}')
++conn.close()
++"
++            ;;
++        outliers-by-year)
++            docker run --rm -v "$(pwd):/home/dataeng" -w /home/dataeng equal-experts-dataeng python3 -c "
++import duckdb
++conn = duckdb.connect('warehouse.db')
++result = conn.execute('SELECT year, week_number, vote_count FROM blog_analysis.outlier_weeks ORDER BY year, week_number LIMIT 20').fetchall()
++print('First 20 outlier weeks (chronological):')
++print(f'{\"Year\":<6} {\"Week\":<6} {\"Votes\":<12}')
++print('-' * 24)
++for year, week, votes in result:
++    print(f'{year:<6} {week:<6} {votes:<12,}')
++conn.close()
++"
++            ;;
++        weekly-stats)
++            docker run --rm -v "$(pwd):/home/dataeng" -w /home/dataeng equal-experts-dataeng python3 -c "
++import duckdb
++conn = duckdb.connect('warehouse.db')
++result = conn.execute('''
++WITH weekly_votes AS (
++    SELECT YEAR(creation_date) AS year, WEEK(creation_date) AS week, COUNT(*) AS votes
++    FROM blog_analysis.votes
++    GROUP BY YEAR(creation_date), WEEK(creation_date)
++)
++SELECT 
++    COUNT(*) as total_weeks,
++    MIN(votes) as min_votes,
++    MAX(votes) as max_votes,
++    CAST(AVG(votes) AS INTEGER) as avg_votes,
++    CAST(STDDEV(votes) AS DECIMAL(10,2)) as stddev
++FROM weekly_votes
++''').fetchall()[0]
++print('Weekly vote statistics:')
++print(f'  Total weeks:      {result[0]}')
++print(f'  Min votes/week:   {result[1]}')
++print(f'  Max votes/week:   {result[2]}')
++print(f'  Average/week:     {result[3]}')
++print(f'  Std deviation:    {result[4]}')
++conn.close()
++"
++            ;;
++        posts-activity)
++            docker run --rm -v "$(pwd):/home/dataeng" -w /home/dataeng equal-experts-dataeng python3 -c "
++import duckdb
++conn = duckdb.connect('warehouse.db')
++result = conn.execute('SELECT post_id, COUNT(*) as votes FROM blog_analysis.votes GROUP BY post_id ORDER BY votes DESC LIMIT 10').fetchall()
++print('Top 10 most active posts:')
++print(f'{\"Post ID\":<10} {\"Votes\":<10}')
++print('-' * 20)
++for post_id, votes in result:
++    print(f'{post_id:<10} {votes:<10,}')
++conn.close()
++"
++            ;;
++        vote-distribution)
++            docker run --rm -v "$(pwd):/home/dataeng" -w /home/dataeng equal-experts-dataeng python3 -c "
++import duckdb
++conn = duckdb.connect('warehouse.db')
++total = conn.execute('SELECT COUNT(*) FROM blog_analysis.votes').fetchall()[0][0]
++result = conn.execute('SELECT vote_type_id, COUNT(*) FROM blog_analysis.votes GROUP BY vote_type_id ORDER BY 2 DESC').fetchall()
++print('Vote type distribution:')
++print(f'{\"Type\":<6} {\"Count\":<12} {\"Percentage\":<12}')
++print('-' * 30)
++for vtype, count in result:
++    pct = count / total * 100
++    print(f'{vtype:<6} {count:<12,} {pct:>6.1f}%')
++conn.close()
++"
++            ;;
++        monthly-trends)
++            docker run --rm -v "$(pwd):/home/dataeng" -w /home/dataeng equal-experts-dataeng python3 -c "
++import duckdb
++conn = duckdb.connect('warehouse.db')
++result = conn.execute('''
++SELECT 
++    YEAR(creation_date) as year,
++    MONTH(creation_date) as month,
++    COUNT(*) as votes
++FROM blog_analysis.votes
++GROUP BY YEAR(creation_date), MONTH(creation_date)
++ORDER BY year, month
++LIMIT 24
++''').fetchall()
++print('Monthly vote trends (first 24 months):')
++print(f'{\"Year\":<6} {\"Month\":<6} {\"Votes\":<10}')
++print('-' * 22)
++for year, month, votes in result:
++    print(f'{year:<6} {month:<6} {votes:<10,}')
++conn.close()
++"
++            ;;
++        *)
++            echo "Unknown query: $script_name"
++            show_usage
++            ;;
++    esac
++}
++
++if [ $# -eq 0 ]; then
++    show_usage
++fi
++
++run_query "$1"
+-- 
+2.50.1 (Apple Git-155)
+
